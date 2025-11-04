@@ -1,0 +1,452 @@
+---
+title: "Logistic Mixed Model"
+author: "Dr Hazlienor Mohd Hatta"
+date: "15-April 2024"
+format:
+  html:
+    prefer-html: true
+    toc: true
+    toc-location: left
+    toc-depth: 4
+    toc-expand: 2
+    toc-title: Contents
+    code-links:
+      text: Github repo
+      icon: "file-code"
+      href: https://github.com/drhazlienor/mixedmodel.git
+      smooth-scroll: true
+    theme:
+      light: journal
+      dark:
+      - journal
+      - "theme-dark.scss"
+    grid:
+      sidebar-width: 300px
+      margin-width: 300px
+      body-width: 900px
+self-contained: true
+resource_files:
+- Logistic mixed model.html
+---
+
+## Background
+
+What are the factors associated with post-myocardial infarction (post-MI) mortality among patients admitted to hospitals in XX state?
+
+### Description of the Dataset
+
+The dataset consists of data from 1250 patients who experienced a myocardial infarction (MI) and were recruited from 7 different hospitals within a state. The dataset captures variables, with the goal of identifying risk factors associated with post-MI mortality.
+
+**Risk Factor**
+
+-   **ID:** ID of patient
+
+-   **Hospital:** hospital to which the patient get admitted (1-7). Hospital 1 has no specialist, hospital 2-3 have general medicine specialist, and hospital 4-7 have cardiac specialist.
+
+-   **Age (age):** Continuous variable representing the age of the patient in years.
+
+-   **Sex (sex):** Categorical variable representing the sex of the patient (Female = 0, Male = 1).
+
+-   **Diabetes Status (dm):** Binary variable indicating whether the patient has diabetes (Yes = 1, No = 0).
+
+-   **Underlying Hypertension (hpt):** Binary variable indicating whether the patient has hypertension (Yes = 1, No = 0).
+
+-   **Chronic Kidney Disease (ckd):** Binary variable indicating whether the patient has chronic kidney disease (Yes = 1, No = 0).
+
+-   **Duration of Admission (dur_adm):** Continuous variable representing the length of hospital stay in days.
+
+-   **Type of Treatments received (treatment):** Categorical variable indicating the types of treatments received at each hospital (invasive, noninvasive).
+
+**Outcome variable**
+
+-   **Post-MI Mortality:** Binary variable indicating the survival status of the patient at discharge (alive = 0, dead = 1).
+
+Hierarchical structure:
+
+![](images/clipboard-3392760756.png)
+
+## Workflow
+
+1.  prepare environment
+
+2.  load data
+
+3.  data exploration and wrangling
+
+4.  descriptive analysis
+
+5.  univariate analysis
+
+6.  multilevel analysis
+
+    estimate
+
+    inference
+
+    prediction
+
+7.  data presentation and interpretation
+
+## Prepare environment
+
+Install package
+(remove the # when you want to run this code)
+
+```{r}
+#install.packages(setdiff(c("tidyverse", "readxl", "broom.mixed", "gee", "lme4", "sjPlot", "gtsummary", "caret", "glmmTMB","pROC", "broom.helpers"),  rownames(installed.packages())), dependencies = TRUE)
+
+```
+
+Load library
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(broom.mixed)
+library(gee)
+library(lme4)
+library(sjPlot)
+library(gtsummary)
+library(caret)
+library(glmmTMB)
+library(pROC)
+library(broom.helpers)
+library(broom.mixed)
+library(jmvReadWrite)
+```
+
+
+
+## Load data
+
+```{r}
+data <-read.csv("anxietyv2.csv")
+```
+
+## Data exploration and wrangling
+
+```{r}
+str(data)
+```
+
+
+
+
+
+
+##change chr to factor
+
+```{r}
+datanew <- data%>% mutate_if(is.character, as.factor)
+#grade in categorical?
+datanew$grade <- as.factor(datanew$grade)
+```
+
+#Scoring DASS
+```{r}
+# Depression score
+datanew$depression_score <- rowSums(datanew[, c("q3", "q5", "q10", "q13", "q16", "q17", "q21")], na.rm = TRUE)
+
+# Anxiety score
+datanew$anxiety_score <- rowSums(datanew[, c("q2", "q4", "q7", "q9", "q15", "q19", "q20")], na.rm = TRUE)
+
+# Stress score
+datanew$stress_score <- rowSums(datanew[, c("q1", "q6", "q8", "q11", "q12", "q14", "q18")], na.rm = TRUE)
+#to match dass 42 scale
+datanew$depression_score <- datanew$depression_score * 2
+datanew$anxiety_score    <- datanew$anxiety_score * 2
+datanew$stress_score     <- datanew$stress_score * 2
+```
+```{r}
+summary(datanew)
+```
+
+```{r}
+# Create new dataset with labels
+labels_df <- dfnew
+
+#https://www.ramlimusa.com/interpretasi-skor-dass-anda-interpretation-dass-scores/
+
+# Add depression status (0–9 = normal, 10+ = depressed)
+labels_df$depression_status <- ifelse(dfnew$depression_score <= 9, "normal", "depressed")
+
+# Add anxiety status (0–7 = normal, 8+ = anxiety)
+labels_df$anxiety_status <- ifelse(dfnew$anxiety_score <= 7, "normal", "anxiety")
+
+# Add stress status (0–14 = normal, 15+ = stress)
+labels_df$stress_status <- ifelse(dfnew$stress_score <= 14, "normal", "stress")
+#change to factor
+labels_df_modified <- labels_df %>%
+  mutate(across(c(47:49), as.factor))
+finaldata <- labels_df_modified
+```
+
+##visualize hierarchical tree
+
+```{r}
+datanew%>%
+  group_by(State) %>%
+  summarize(no_of_pharmacist = n())
+```
+
+## Descriptive and univariate analysis
+
+#descriptive
+
+```{r}
+labels_df %>% 
+  select(-Email.address) %>% 
+  tbl_summary(
+    by = anxiety_status,
+    statistic = list(all_continuous() ~ "{mean} ({sd})"),
+    digits = all_continuous() ~ c(1, 1)
+  ) %>% 
+  modify_header(
+    stat_1 = "**normal**", 
+    stat_2 = "**anxiety**"
+  ) %>% 
+  add_overall() 
+  
+```
+
+#univariable
+```{r}
+library(gtsummary) # Make sure gtsummary is loaded
+
+# Load necessary packages
+library(gtsummary)
+
+uv_model <- tbl_uvregression(
+    data = finaldata, # Your dataset
+    method = glm,
+    y = anxiety_status,
+    method.args = list(family = binomial),
+    exponentiate = TRUE, # to get the odds ratio
+    include = c("Age", "Gender", "Race", "num_dependent", "education",
+                "Marital.Status", "num_child", "grade", "total_working",
+                "stor_dur", "workhr_day", "oncall_month", "distance_home",
+                "distance_home_cat", "away_hometown", "annual_leave",
+                "annual_leave_cat", "Weight..in.kg.", "Height..in.cm.",
+                "duration_exercise_week")
+  ) %>%
+  # Use modify_fmt_fun() to format the 'p.value' statistic
+  modify_fmt_fun(
+    list(
+      p.value ~ label_style_pvalue(digits = 3) # Apply label_style_pvalue with 3 digits
+    )
+  )
+
+# Display the table
+uv_model
+```
+#multivariable
+```{r}
+mlog1 <- glm(anxiety_status ~ Gender + num_dependent + num_child +duration_exercise_week, 
+                      family = binomial(link = 'logit'), 
+                      data = labels_df_modified)
+summary(mlog1)
+mlog2 <- glm(anxiety_status ~ num_dependent + num_child +duration_exercise_week, 
+                      family = binomial(link = 'logit'), 
+                      data = labels_df_modified)
+summary(mlog2)
+
+mlog3 <- glm(anxiety_status ~   num_child +duration_exercise_week, 
+                      family = binomial(link = 'logit'), 
+                      data = labels_df_modified)
+summary(mlog3)
+```
+
+```{r}
+library(reshape2)
+eda <- melt(data[, c("status", "age", "dur_adm", "hospital")],
+            id.vars = c("status", "hospital"))
+
+
+ggplot(eda, aes(factor(status), y = value, fill = factor(status))) +
+  geom_boxplot() +
+  facet_wrap(~ variable + hospital, scales = "free_y", ncol = 7) +
+  labs(x = "Hospital", y = "post-MI mortality", fill = "Status") +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  ggtitle("Distribution of risk factors for post-MI mortality by Hospital")
+```
+
+Lets visualize how **% Post-Myocardial Infarction (MI) mortality** differs **across subgroups of categorical variables**.
+
+```{r}
+prop_sex <- data %>%
+  group_by(hospital, sex) %>%
+  summarize(prop_status = mean(as.numeric(status) - 1), .groups = 'drop')
+```
+
+```{r}
+plotsex <- ggplot(prop_sex, aes(x = sex, y = prop_status, group = hospital, color = as.factor(hospital))) + 
+  geom_line(linetype = "solid", color = "black",linewidth = 1, show.legend = FALSE) + 
+  coord_cartesian(ylim = c(0, 0.6)) + 
+  scale_y_continuous(breaks = seq(0, 1, by = 0.2), labels = scales::percent_format(accuracy = 1)) + 
+  ylab("% Post-MI mortality") + 
+  xlab("Sex") + 
+   theme_minimal() +
+  theme(legend.title = element_blank())
+```
+
+```{r}
+prop_dm <- data %>%
+  group_by(hospital, dm) %>%
+  summarize(prop_status = mean(as.numeric(status) - 1), .groups = 'drop')
+```
+
+```{r}
+plotdm <- ggplot(prop_sex, aes(x = sex, y = prop_status, group = hospital, color = as.factor(hospital))) + 
+  geom_line(linetype = "solid", color = "black",linewidth = 1, show.legend = FALSE) + 
+  coord_cartesian(ylim = c(0, 0.6)) + 
+  scale_y_continuous(breaks = seq(0, 1, by = 0.2), labels = scales::percent_format(accuracy = 1)) + 
+  xlab("Diabetes Mellitus") + 
+  theme_minimal() +
+  theme(legend.title = element_blank(),
+        axis.text.y = element_blank(),
+        axis.title.y = element_blank())
+```
+
+```{r}
+prop_ckd <- data %>%
+  group_by(hospital, ckd) %>%
+  summarize(prop_status = mean(as.numeric(status) - 1), .groups = 'drop')
+```
+
+```{r}
+plotckd <- ggplot(prop_ckd, aes(x = ckd, y = prop_status, group = hospital, color = as.factor(hospital))) + 
+  geom_line(linetype = "solid", color = "black",linewidth = 1, show.legend = FALSE) + 
+  coord_cartesian(ylim = c(0, 0.6)) + 
+  scale_y_continuous(breaks = seq(0, 1, by = 0.2), labels = scales::percent_format(accuracy = 1)) + 
+  ylab("% Post-MI mortality") + 
+  xlab("CKD") + 
+   theme_minimal() +
+  theme(legend.title = element_blank())
+```
+
+```{r}
+prop_tx <- data %>%
+  group_by(hospital, treatment) %>%
+  summarize(prop_status = mean(as.numeric(status) - 1), .groups = 'drop')
+```
+
+```{r}
+plottx <- ggplot(prop_tx, aes(x = treatment, y = prop_status, group = hospital, color = as.factor(hospital))) + 
+  geom_line(linetype = "solid", color = "black",linewidth = 1) + 
+  coord_cartesian(ylim = c(0, 0.6)) + 
+  scale_y_continuous(breaks = seq(0, 1, by = 0.2), labels = scales::percent_format(accuracy = 1)) + 
+  xlab("type of treatment") + 
+  theme_minimal() +
+  scale_color_brewer(palette="Dark2") +
+  theme(legend.title = element_blank(), 
+        axis.text.y = element_blank(),
+        axis.title.y = element_blank())
+```
+
+```{r}
+library(gridExtra)
+grid.arrange(plotsex, plotdm, plotckd, plottx, ncol = 2)
+```
+
+Each **line** in each panel represents a **hospital** showing the change in **% post-MI mortality** between two levels of a independent variable.
+
+The **lines don’t all go in the same direction** or have the same slope suggests there’s **variation in how each hospital’s mortality rates differ** by sex, treatment type, or comorbidities.
+
+## Multivariate analysis (model building)
+
+**Fixed effect and random effect**
+
+Variable included in the model building : independent variable (age, sex, dm, ckd, treatment, dur_adm), outcome variable (status)
+
+**Model building and Estimation**
+
+### Binary logistic regression model
+
+```{r}
+mlog_model <- glm(status ~ age + sex + dm + ckd + treatment + dur_adm, family = binomial(link = 'logit'), data = data)
+summary(mlog_model)
+```
+
+We have estimated the effect on predictors on the post-MI status using binary logistic regression model. However, there are one possible sources of **correlation** between observations in the data - on the study site (hospital).
+
+A mixed model is justified in this analysis because the data exhibit a hierarchical structure, where patients are nested within hospitals. The plot shows variability in post-MI mortality across hospitals for different subgroups, suggesting that the effect of these predictors may not be uniform across all settings.
+
+As subjects (level 1) are clustered within hospital (level 2) it may be necessary to consider a two-level random effects model when analyzing the data.
+
+If you are interested in estimating the average effect of predictors on the outcome, you can proceed with **Generalized Estimating Equations (GEE)** - the marginal model.
+
+### Marginal (population average) model
+
+![](images/clipboard-3525049656.png)
+
+```{r}
+log_gee_model<- gee(status ~ age + sex +dm + ckd + treatment + dur_adm, id = hospital, 
+                data = data, family = binomial(link = 'logit'), 
+                corstr = "independence", 
+                scale.fix = TRUE, scale.value = 1,
+                maxiter = 100)
+```
+
+### Conditional model
+
+#### Random intercept
+
+random intercept (state)
+
+![](images/clipboard-678614077.png)
+
+```{r}
+# Load the lme4 package for glmer()
+library(lme4)
+
+# 1. Define the complete formula for your mixed-effects logistic regression
+# This includes your outcome (anxiety_status), all your fixed effects,
+# and the random intercept for 'State'.
+
+# Combine all your fixed effects (predictors) into a single string.
+# These are the variables you had in your 'include' list for tbl_uvregression.
+fixed_effects_formula_str <- paste(
+  "Age", "Gender", "Race", "num_dependent", "education",
+  "Marital.Status", "num_child", "grade", "total_working",
+  "stor_dur", "workhr_day", "oncall_month", "distance_home",
+  "distance_home_cat", "away_hometown", "annual_leave",
+  "annual_leave_cat", "Weight..in.kg.", "Height..in.cm.",
+  "duration_exercise_week",
+  sep = " + " # This puts a '+' sign between each variable
+)
+
+
+# Create the full model formula: outcome ~ fixed effects + random effect
+# (1 | State) specifies a random intercept that varies by 'State'
+model_formula <- as.formula(paste("anxiety_status ~", fixed_effects_formula_str, "+ (1 | State)"))
+
+# 2. Run the mixed-effects logistic regression model
+ri_lme <- glmer(
+  formula = model_formula,
+  data = finaldata, # Use your 'finaldata' dataframe
+  family = binomial(link = "logit"), # Specifies logistic regression for a binary outcome
+  nAGQ = 20, # Using the same nAGQ as your Post-MI example
+  control = glmerControl(optimizer = "bobyqa") # Adding this for better convergence, often helpful
+)
+
+# 3. Display the detailed summary of the model fit
+summary(ri_lme)
+```
+#odds ratio
+```{r}
+library(broom.mixed)
+tidy(ri_lme, conf.int=T)
+#odd ratio
+tidy(ri_lme, exponentiate=T, conf.int=T)
+# library(sjplot)
+library(sjPlot)
+tab_model(ri_lme)
+```
+
+
+
+
+
+
+#

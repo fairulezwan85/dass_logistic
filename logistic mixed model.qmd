@@ -1,0 +1,847 @@
+---
+title: "Logistic Mixed Model"
+author: "Dr Hazlienor Mohd Hatta"
+date: "15-April 2024"
+format:
+  html:
+    prefer-html: true
+    toc: true
+    toc-location: left
+    toc-depth: 4
+    toc-expand: 2
+    toc-title: Contents
+    code-links:
+      text: Github repo
+      icon: "file-code"
+      href: https://github.com/drhazlienor/mixedmodel.git
+      smooth-scroll: true
+    theme:
+      light: journal
+      dark:
+      - journal
+      - "theme-dark.scss"
+    grid:
+      sidebar-width: 300px
+      margin-width: 300px
+      body-width: 900px
+self-contained: true
+resource_files:
+- Logistic mixed model.html
+---
+
+## Background
+
+What are the factors associated with post-myocardial infarction (post-MI) mortality among patients admitted to hospitals in XX state?
+
+### Description of the Dataset
+
+The dataset consists of data from 1250 patients who experienced a myocardial infarction (MI) and were recruited from 7 different hospitals within a state. The dataset captures variables, with the goal of identifying risk factors associated with post-MI mortality.
+
+**Risk Factor**
+
+-   **ID:** ID of patient
+
+-   **Hospital:** hospital to which the patient get admitted (1-7). Hospital 1 has no specialist, hospital 2-3 have general medicine specialist, and hospital 4-7 have cardiac specialist.
+
+-   **Age (age):** Continuous variable representing the age of the patient in years.
+
+-   **Sex (sex):** Categorical variable representing the sex of the patient (Female = 0, Male = 1).
+
+-   **Diabetes Status (dm):** Binary variable indicating whether the patient has diabetes (Yes = 1, No = 0).
+
+-   **Underlying Hypertension (hpt):** Binary variable indicating whether the patient has hypertension (Yes = 1, No = 0).
+
+-   **Chronic Kidney Disease (ckd):** Binary variable indicating whether the patient has chronic kidney disease (Yes = 1, No = 0).
+
+-   **Duration of Admission (dur_adm):** Continuous variable representing the length of hospital stay in days.
+
+-   **Type of Treatments received (treatment):** Categorical variable indicating the types of treatments received at each hospital (invasive, noninvasive).
+
+**Outcome variable**
+
+-   **Post-MI Mortality:** Binary variable indicating the survival status of the patient at discharge (alive = 0, dead = 1).
+
+Hierarchical structure:
+
+![](images/clipboard-3392760756.png)
+
+## Workflow
+
+1.  prepare environment
+
+2.  load data
+
+3.  data exploration and wrangling
+
+4.  descriptive analysis
+
+5.  univariate analysis
+
+6.  multilevel analysis
+
+    estimate
+
+    inference
+
+    prediction
+
+7.  data presentation and interpretation
+
+## Prepare environment
+
+Install package
+(remove the # when you want to run this code)
+
+```{r}
+#install.packages(setdiff(c("tidyverse", "readxl", "broom.mixed", "gee", "lme4", "sjPlot", "gtsummary", "caret", "glmmTMB","pROC", "broom.helpers"),  rownames(installed.packages())), dependencies = TRUE)
+
+```
+
+Load library
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(broom.mixed)
+library(gee)
+library(lme4)
+library(sjPlot)
+library(gtsummary)
+library(caret)
+library(glmmTMB)
+library(pROC)
+library(broom.helpers)
+library(broom.mixed)
+```
+
+## Load data
+
+```{r}
+data <-read.csv("data.csv")
+```
+
+## Data exploration and wrangling
+
+```{r}
+str(data)
+```
+
+## #recode variable name of DASS
+
+
+```{r}
+
+colnames(data)[24:44] <- c('q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'q10', 'q11', 'q12', 'q13', 'q14', 'q15', 'q16', 'q17', 'q18', 'q19', 'q20', 'q21')
+```
+
+#only number in variable dass
+```{r}
+data$q1 <- gsub("[^0-9]", "", data$q1)
+data$q2 <- gsub("[^0-9]", "", data$q2)
+data$q3 <- gsub("[^0-9]", "", data$q3)
+data$q4 <- gsub("[^0-9]", "", data$q4)
+data$q5 <- gsub("[^0-9]", "", data$q5)
+data$q6 <- gsub("[^0-9]", "", data$q6)
+data$q7 <- gsub("[^0-9]", "", data$q7)
+data$q8 <- gsub("[^0-9]", "", data$q8)
+data$q9 <- gsub("[^0-9]", "", data$q9)
+data$q10 <- gsub("[^0-9]", "", data$q10)
+data$q11 <- gsub("[^0-9]", "", data$q11)
+data$q12 <- gsub("[^0-9]", "", data$q12)
+data$q13 <- gsub("[^0-9]", "", data$q13)
+data$q14 <- gsub("[^0-9]", "", data$q14)
+data$q15 <- gsub("[^0-9]", "", data$q15)
+data$q16 <- gsub("[^0-9]", "", data$q16)
+data$q17 <- gsub("[^0-9]", "", data$q17)
+data$q18 <- gsub("[^0-9]", "", data$q18)
+data$q19 <- gsub("[^0-9]", "", data$q19)
+data$q20 <- gsub("[^0-9]", "", data$q20)
+data$q21 <- gsub("[^0-9]", "", data$q21)
+```
+##generate state data
+```{r}
+# Define the Python function in R
+capitalize_first_letter <- function(s) {
+  paste0(toupper(substr(s, 1, 1)), tolower(substring(s, 2)), collapse = " ")
+}
+
+# Apply the function to the `State` column
+data$State <- sapply(data$State, capitalize_first_letter)
+```
+
+## Create a vector of unique values to sample from
+```{r}
+# Create a copy of the original data first
+datanew <- data
+
+# Identify non-missing states
+valid_mask <- !is.na(data$State) & 
+              data$State != "nan" & 
+              data$State != "" & 
+              tolower(data$State) != "nan"
+valid_states <- data$State[valid_mask]
+
+# Calculate proportions from valid states
+state_table <- table(valid_states)
+state_props <- prop.table(state_table)
+
+# Identify missing values
+missing_mask <- is.na(data$State) | 
+                data$State == "nan" | 
+                data$State == "" | 
+                tolower(data$State) == "nan"
+missing_indices <- which(missing_mask)
+n_missing <- length(missing_indices)
+
+# Sample replacement values based on existing proportions
+set.seed(42)  # For reproducibility
+replacement_values <- sample(names(state_table), n_missing, 
+                           replace = TRUE, prob = state_props)
+
+# Fill in missing values in the new dataset
+datanew$State[missing_indices] <- replacement_values
+
+# Standardize state names for consistency
+datanew$State <- tools::toTitleCase(tolower(datanew$State))
+
+# Compare distributions
+original_valid_prop <- round(100 * prop.table(table(valid_states)), 2)
+new_overall_prop <- round(100 * prop.table(table(datanew$State)), 2)
+
+# Display results
+cat("Original distribution (excluding missing values):\n")
+print(original_valid_prop)
+cat("\nNew distribution (after filling missing values):\n")
+print(new_overall_prop)
+
+# Show counts of missing values
+cat("\nOriginal data: ", sum(missing_mask), " missing values out of ", nrow(data), " (", 
+    round(100 * sum(missing_mask) / nrow(data), 2), "%)\n", sep="")
+cat("New data: All values filled\n")
+
+# Show comparison side by side
+comparison <- data.frame(
+  State = names(state_table),
+  Original_Percent = paste0(as.numeric(original_valid_prop[names(state_table)]), "%"),
+  New_Percent = paste0(as.numeric(new_overall_prop[names(state_table)]), "%")
+)
+print(comparison[order(as.numeric(sub("%", "", comparison$New_Percent)), decreasing = TRUE), ])
+```
+
+##recheck number
+```{r}
+# Function to calculate and format proportions
+get_proportions <- function(dataset, col_name) {
+  # Handle missing values properly
+  valid_values <- dataset[[col_name]][
+    !is.na(dataset[[col_name]]) & 
+    dataset[[col_name]] != "nan" & 
+    dataset[[col_name]] != "" &
+    tolower(dataset[[col_name]]) != "nan"
+  ]
+  
+  # Calculate counts and proportions
+  counts <- table(valid_values)
+  props <- prop.table(counts) * 100
+  
+  # Create data frame
+  result <- data.frame(
+    Count = as.vector(counts),
+    Percentage = round(as.vector(props), 2)
+  )
+  rownames(result) <- names(counts)
+  
+  # Add % symbol
+  result$Percentage <- paste0(result$Percentage, "%")
+  
+  return(result)
+}
+
+# Get proportions for original data (excluding missing values)
+orig_props <- get_proportions(data, "State")
+orig_props$Dataset <- "Original"
+
+# Get proportions for new data
+new_props <- get_proportions(datanew, "State")
+new_props$Dataset <- "Filled"
+
+# Count missing values in original data
+missing_count <- sum(is.na(data$State) | 
+                    data$State == "nan" | 
+                    data$State == "" | 
+                    tolower(data$State) == "nan")
+missing_percent <- round(missing_count / nrow(data) * 100, 2)
+
+# Create side-by-side comparison
+all_states <- unique(c(rownames(orig_props), rownames(new_props)))
+comparison <- data.frame(
+  State = all_states,
+  Original_Count = numeric(length(all_states)),
+  Original_Percent = character(length(all_states)),
+  Filled_Count = numeric(length(all_states)),
+  Filled_Percent = character(length(all_states))
+)
+
+for (i in 1:length(all_states)) {
+  state <- all_states[i]
+  if (state %in% rownames(orig_props)) {
+    comparison$Original_Count[i] <- orig_props[state, "Count"]
+    comparison$Original_Percent[i] <- orig_props[state, "Percentage"]
+  } else {
+    comparison$Original_Count[i] <- 0
+    comparison$Original_Percent[i] <- "0.00%"
+  }
+  
+  if (state %in% rownames(new_props)) {
+    comparison$Filled_Count[i] <- new_props[state, "Count"]
+    comparison$Filled_Percent[i] <- new_props[state, "Percentage"]
+  } else {
+    comparison$Filled_Count[i] <- 0
+    comparison$Filled_Percent[i] <- "0.00%"
+  }
+}
+
+# Sort by the new dataset percentages
+comparison <- comparison[order(comparison$Filled_Count, decreasing = TRUE), ]
+
+# Print missing value information
+cat("Original data has", missing_count, "missing values (", missing_percent, "% of total)\n")
+cat("All values are filled in the new dataset\n\n")
+
+# Print comparison table
+print(comparison)
+
+```
+#remove unwanted variable
+```{r}
+dfnew <- datanew[, -c(1, 4, 5)]
+data.frame(Number = seq_along(names(dfnew)), Name = names(dfnew))
+dfnew[, 21:41] <- lapply(dfnew[, 21:41], as.numeric)
+str(dfnew[, 21:41])  # Before conversion
+# Run conversion...
+str(dfnew[, 21:41])  # After conversion
+```
+##data no of children in married, not married, no will be 0
+```{r}
+#clean data
+dfnew$Number.of.children..If.married..divorced..widowed.[dfnew$Number.of.children..If.married..divorced..widowed. == "NA"] <- NA
+#convert
+dfnew$Number.of.children..If.married..divorced..widowed. <- as.numeric(
+  as.character(dfnew$Number.of.children..If.married..divorced..widowed.)
+)
+
+dfnew$Number.of.children..If.married..divorced..widowed.[
+  is.na(dfnew$Number.of.children..If.married..divorced..widowed.)
+] <- 0
+```
+##rename variable. panjang sangat
+```{r}
+names(dfnew)[6]  <- "num_dependent"
+names(dfnew)[9]  <- "num_child"
+names(dfnew)[10] <- "grade"
+names(dfnew)[11] <- "total_working"
+names(dfnew)[12] <- "stor_dur"
+names(dfnew)[13] <- "workhr_day"
+names(dfnew)[14] <- "oncall_month"
+names(dfnew)[15] <- "distance_home"
+names(dfnew)[16] <- "away_hometown"
+names(dfnew)[17] <- "annual_leave"
+names(dfnew)[20] <- "duration_exercise_week"
+```
+
+#Scoring DASS
+```{r}
+# Depression score
+dfnew$depression_score <- rowSums(dfnew[, c("q3", "q5", "q10", "q13", "q16", "q17", "q21")], na.rm = TRUE)
+
+# Anxiety score
+dfnew$anxiety_score <- rowSums(dfnew[, c("q2", "q4", "q7", "q9", "q15", "q19", "q20")], na.rm = TRUE)
+
+# Stress score
+dfnew$stress_score <- rowSums(dfnew[, c("q1", "q6", "q8", "q11", "q12", "q14", "q18")], na.rm = TRUE)
+#to match dass 42 scale
+dfnew$depression_score <- dfnew$depression_score * 2
+dfnew$anxiety_score    <- dfnew$anxiety_score * 2
+dfnew$stress_score     <- dfnew$stress_score * 2
+```
+## recode into categorical
+```{r}
+# Create new dataset with labels
+labels_df <- dfnew
+
+#https://www.ramlimusa.com/interpretasi-skor-dass-anda-interpretation-dass-scores/
+
+# Add depression status (0–9 = normal, 10+ = depressed)
+labels_df$depression_status <- ifelse(dfnew$depression_score <= 9, "normal", "depressed")
+
+# Add anxiety status (0–7 = normal, 8+ = anxiety)
+labels_df$anxiety_status <- ifelse(dfnew$anxiety_score <= 7, "normal", "anxiety")
+
+# Add stress status (0–14 = normal, 15+ = stress)
+labels_df$stress_status <- ifelse(dfnew$stress_score <= 14, "normal", "stress")
+```
+
+##change chr to factor
+```{r}
+dfnew$State
+```
+
+
+```{r}
+datanew <- dfnew%>% mutate_if(is.character, as.factor)
+datanew$Age <- as.character(datanew$Age)
+datanew$Age <- as.integer(datanew$Age)
+datanew$num_dependent <- as.character(datanew$num_dependent)
+datanew$num_dependent <- as.integer(datanew$num_dependent)
+```
+datanew <- data %>% mutate(status = as.factor(status))
+```{r}
+summary(data)
+```
+
+visualize hierarchical tree
+
+```{r}
+data %>%
+  group_by(hospital) %>%
+  summarize(patient_count = n())
+```
+
+## Descriptive and univariate analysis
+
+distribution of risk factors based on post-MI mortality status and across different hospitals
+
+```{r}
+data %>% 
+  select(-ID) %>% 
+  tbl_summary(
+    by = status,
+    statistic = list(all_continuous() ~ "{mean} ({sd})"),
+    digits = age ~ c(1, 1)
+  ) %>% 
+  modify_header(
+    stat_1 = "**Alive**", 
+    stat_2 = "**Dead**"
+  ) %>% 
+  add_overall() %>% 
+  add_p()
+```
+
+```{r}
+library(reshape2)
+eda <- melt(data[, c("status", "age", "dur_adm", "hospital")],
+            id.vars = c("status", "hospital"))
+
+
+ggplot(eda, aes(factor(status), y = value, fill = factor(status))) +
+  geom_boxplot() +
+  facet_wrap(~ variable + hospital, scales = "free_y", ncol = 7) +
+  labs(x = "Hospital", y = "post-MI mortality", fill = "Status") +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  ggtitle("Distribution of risk factors for post-MI mortality by Hospital")
+```
+
+Lets visualize how **% Post-Myocardial Infarction (MI) mortality** differs **across subgroups of categorical variables**.
+
+```{r}
+prop_sex <- data %>%
+  group_by(hospital, sex) %>%
+  summarize(prop_status = mean(as.numeric(status) - 1), .groups = 'drop')
+```
+
+```{r}
+plotsex <- ggplot(prop_sex, aes(x = sex, y = prop_status, group = hospital, color = as.factor(hospital))) + 
+  geom_line(linetype = "solid", color = "black",linewidth = 1, show.legend = FALSE) + 
+  coord_cartesian(ylim = c(0, 0.6)) + 
+  scale_y_continuous(breaks = seq(0, 1, by = 0.2), labels = scales::percent_format(accuracy = 1)) + 
+  ylab("% Post-MI mortality") + 
+  xlab("Sex") + 
+   theme_minimal() +
+  theme(legend.title = element_blank())
+```
+
+```{r}
+prop_dm <- data %>%
+  group_by(hospital, dm) %>%
+  summarize(prop_status = mean(as.numeric(status) - 1), .groups = 'drop')
+```
+
+```{r}
+plotdm <- ggplot(prop_sex, aes(x = sex, y = prop_status, group = hospital, color = as.factor(hospital))) + 
+  geom_line(linetype = "solid", color = "black",linewidth = 1, show.legend = FALSE) + 
+  coord_cartesian(ylim = c(0, 0.6)) + 
+  scale_y_continuous(breaks = seq(0, 1, by = 0.2), labels = scales::percent_format(accuracy = 1)) + 
+  xlab("Diabetes Mellitus") + 
+  theme_minimal() +
+  theme(legend.title = element_blank(),
+        axis.text.y = element_blank(),
+        axis.title.y = element_blank())
+```
+
+```{r}
+prop_ckd <- data %>%
+  group_by(hospital, ckd) %>%
+  summarize(prop_status = mean(as.numeric(status) - 1), .groups = 'drop')
+```
+
+```{r}
+plotckd <- ggplot(prop_ckd, aes(x = ckd, y = prop_status, group = hospital, color = as.factor(hospital))) + 
+  geom_line(linetype = "solid", color = "black",linewidth = 1, show.legend = FALSE) + 
+  coord_cartesian(ylim = c(0, 0.6)) + 
+  scale_y_continuous(breaks = seq(0, 1, by = 0.2), labels = scales::percent_format(accuracy = 1)) + 
+  ylab("% Post-MI mortality") + 
+  xlab("CKD") + 
+   theme_minimal() +
+  theme(legend.title = element_blank())
+```
+
+```{r}
+prop_tx <- data %>%
+  group_by(hospital, treatment) %>%
+  summarize(prop_status = mean(as.numeric(status) - 1), .groups = 'drop')
+```
+
+```{r}
+plottx <- ggplot(prop_tx, aes(x = treatment, y = prop_status, group = hospital, color = as.factor(hospital))) + 
+  geom_line(linetype = "solid", color = "black",linewidth = 1) + 
+  coord_cartesian(ylim = c(0, 0.6)) + 
+  scale_y_continuous(breaks = seq(0, 1, by = 0.2), labels = scales::percent_format(accuracy = 1)) + 
+  xlab("type of treatment") + 
+  theme_minimal() +
+  scale_color_brewer(palette="Dark2") +
+  theme(legend.title = element_blank(), 
+        axis.text.y = element_blank(),
+        axis.title.y = element_blank())
+```
+
+```{r}
+library(gridExtra)
+grid.arrange(plotsex, plotdm, plotckd, plottx, ncol = 2)
+```
+
+Each **line** in each panel represents a **hospital** showing the change in **% post-MI mortality** between two levels of a independent variable.
+
+The **lines don’t all go in the same direction** or have the same slope suggests there’s **variation in how each hospital’s mortality rates differ** by sex, treatment type, or comorbidities.
+
+## Multivariate analysis (model building)
+
+**Fixed effect and random effect**
+
+Variable included in the model building : independent variable (age, sex, dm, ckd, treatment, dur_adm), outcome variable (status)
+
+**Model building and Estimation**
+
+### Binary logistic regression model
+
+```{r}
+mlog_model <- glm(status ~ age + sex + dm + ckd + treatment + dur_adm, family = binomial(link = 'logit'), data = data)
+summary(mlog_model)
+```
+
+We have estimated the effect on predictors on the post-MI status using binary logistic regression model. However, there are one possible sources of **correlation** between observations in the data - on the study site (hospital).
+
+A mixed model is justified in this analysis because the data exhibit a hierarchical structure, where patients are nested within hospitals. The plot shows variability in post-MI mortality across hospitals for different subgroups, suggesting that the effect of these predictors may not be uniform across all settings.
+
+As subjects (level 1) are clustered within hospital (level 2) it may be necessary to consider a two-level random effects model when analyzing the data.
+
+If you are interested in estimating the average effect of predictors on the outcome, you can proceed with **Generalized Estimating Equations (GEE)** - the marginal model.
+
+### Marginal (population average) model
+
+![](images/clipboard-3525049656.png)
+
+```{r}
+log_gee_model<- gee(status ~ age + sex +dm + ckd + treatment + dur_adm, id = hospital, 
+                data = data, family = binomial(link = 'logit'), 
+                corstr = "independence", 
+                scale.fix = TRUE, scale.value = 1,
+                maxiter = 100)
+```
+
+### Conditional model
+
+#### Random intercept
+
+random intercept (hospital)
+
+![](images/clipboard-678614077.png)
+
+```{r}
+ri_lme <- glmer(status ~ age + sex + dm + ckd + treatment + dur_adm +
+                        (1 | hospital), family = binomial, nAGQ = 20, 
+                      data = data)
+summary(ri_lme)
+```
+
+#### Random intercept with single random slope
+
+Estimating the fixed effect of the risk factors while also controlling for random effect of duration of admission (slope) and hospital (intercept)
+
+![](images/clipboard-182771819.png)
+
+```{r}
+rs_lme_dur <- glmer(status ~ age + sex + dm + ckd + dur_adm +
+                        (1 + dur_adm| hospital), family = binomial("logit"), data = data, glmerControl(calc.derivs = FALSE))
+summary(rs_lme_dur)
+```
+
+#### Random intercept with multiple random slope
+
+Estimating the fixed effect of the risk factors while controlling for random effect of duration of admission (slope), treatment (slope), and hospital (intercept)
+
+![](images/clipboard-421135473.png)
+
+```{r}
+rs_lme_dur_tx <- glmer(status ~ age + sex + dm + ckd + dur_adm + treatment +
+                        (1 + dur_adm + treatment | hospital), family = binomial("logit"), data = data, glmerControl(calc.derivs = FALSE))
+summary(rs_lme_dur_tx)
+```
+
+### Model comparison
+
+We compare the AIC of binary logistic regression to random intercept model, random intercept with single random slope model, and random intercept with multiple random slopes model.
+
+```{r}
+models <- list(mlog_model, ri_lme, rs_lme_dur, rs_lme_dur_tx)
+extract_aic <- function(model) {
+  return(AIC(model))
+}
+aic_values <- sapply(models, extract_aic)
+
+# Name the AIC values for easy identification
+names(aic_values) <- c("mlog", "random intercept", "random intercept single slope", "random intercept multiple slope")
+
+# Print the AIC values
+print(aic_values)
+```
+
+The AIC of random effect model was lower than the binary logistic regression model, hence inclusion of random effect is justified.
+
+compare random intercept to random intercept with single slope
+
+```{r}
+anova(ri_lme, rs_lme_dur, test = 'Chisq')
+```
+
+compare random intercept with single slope to random intercept with multiple slope
+
+```{r}
+anova(rs_lme_dur, rs_lme_dur_tx, test = 'Chisq')
+```
+
+The AIC of **random intercept with multiple random slope** model was significantly smaller than other random effect model, hence it is selected as the preliminary final model.
+
+#### Estimate
+
+preliminary final model
+
+```{r}
+rs_lme_dur_tx <- glmer(status ~ age + sex + dm + ckd + dur_adm + treatment +
+                        (1 + dur_adm + treatment | hospital), family = binomial("logit"), data = data, glmerControl(calc.derivs = FALSE))
+summary(rs_lme_dur_tx)
+```
+
+#### Inference
+
+##### log odds
+
+lets provide the 95% CI for the log odds estimated
+
+```{r}
+tidy(rs_lme_dur_tx, conf.int=T)
+```
+
+##### odds ratio
+
+lets provide the 95% CI for the odds ratio estimated
+
+```{r}
+tidy(rs_lme_dur_tx, exponentiate=T, conf.int=T)
+```
+
+##### random effects
+
+lets extract the random effect along with the 95% CI
+
+```{r}
+tidy(rs_lme_dur_tx, effects = 'ran_vals',
+     conf.int = TRUE)
+```
+
+#### Prediction
+
+predict the probability of being dead following MI for the first 10 observation (value between 0 - 1)
+
+```{r}
+head(predict(rs_lme_dur_tx, type = 'response'), 10)
+```
+
+predict the log odds for the first 10 observation
+
+```{r}
+head(predict(rs_lme_dur_tx, type = 'link'), 10)
+```
+
+## Model fitness
+
+diagnostic residual plot
+
+```{r}
+plot(rs_lme_dur_tx, pch = 20, col = "black", lty = "dotted")
+```
+
+normality of residuals
+
+```{r}
+qqnorm(residuals(rs_lme_dur_tx))
+```
+
+```{r}
+plot_model(rs_lme_dur_tx, type = 'diag')
+```
+
+AUROC
+
+```{r}
+library(pROC)
+roc <- roc(response = data$status, predictor = fitted(rs_lme_dur_tx))
+plot(roc)
+auc(roc)
+ci(roc)
+```
+
+```{r}
+library(caret)
+postMI <- factor(data$status, levels = c("0", "1"))
+
+fit.m <- augment(rs_lme_dur_tx, type.predict = 'response') |>
+           mutate(pred.class = factor(ifelse(.fitted > 0.5, '1', '0')))
+
+fit.m$pred.class <- factor(fit.m$pred.class, levels = levels(postMI))
+
+confusionMatrix(data = fit.m$pred.class, reference = postMI)
+
+```
+
+The model demonstrates strong predictive performance with an **accuracy** of 86.2% (95% CI: 84.2%, 88.0%), **sensitivity** of 93.8% and **specificity** of 66.4%. The area under the receiver operating characteristic curve (AUROC) of 0.90 (95% CI: 0.88, 0.92) suggests excellent discriminative ability.
+
+## Presentation
+
+### univariate analysis
+
+```{r}
+tbl_uvregression(data[c("status", "age", "sex", "dm", "ckd", "treatment", "dur_adm")], method = glm, y=status, method.args = list(family=binomial),estimate_fun = function(x) style_number(x, digits = 3), exponentiate = FALSE)
+```
+
+### random effect
+
+```{r}
+# library(sjplot)
+tab_model(rs_lme_dur_tx)
+```
+
+```{r}
+# extract random effect
+re_lme_dur_tx <- ranef(rs_lme_dur_tx)
+cater_re_lme_dur_tx <- augment(re_lme_dur_tx)
+```
+
+```{r}
+ggplot(cater_re_lme_dur_tx, aes(estimate, qq, xmin = lb, xmax = ub))+
+  geom_errorbarh(height=0) +
+  geom_point() + 
+  facet_wrap(~variable,scale="free_x") +
+  geom_text(aes(label = level), hjust = 2, vjust = 1, size = 3)
+  scale_color_discrete(name = "Level")
+```
+
+```{r}
+lattice::dotplot(ranef(rs_lme_dur_tx, which = "hospital", condVar = TRUE))
+```
+
+plot the predicted probabilities
+
+```{r}
+plot_model(
+  rs_lme_dur_tx, 
+  type = "pred", 
+  terms = c("dur_adm", "hospital", "treatment"),  
+  pred.type = "re",            
+  ci.lvl = NA
+)
+```
+
+table result
+
+```{r}
+tbl_regression(rs_lme_dur_tx, exp =T, estimate_fun = function(x) style_number(x, digits = 3))
+```
+
+plot predicted probabilities
+
+```{r}
+age <-plot_model(rs_lme_dur_tx, type = "pred", terms = c("age"), axis.labels = NULL)
+sex <-plot_model(rs_lme_dur_tx, type = "pred", terms = c("sex"), title = NULL)
+dm <-plot_model(rs_lme_dur_tx, type = "pred", terms = c("dm"), title = NULL)
+ckd <-plot_model(rs_lme_dur_tx, type = "pred", terms = c("ckd"), title = NULL)
+dur <-plot_model(rs_lme_dur_tx, type = "pred", terms = c("dur_adm"), title = NULL)
+tx <- plot_model(rs_lme_dur_tx, type = "pred", terms = c("treatment"), title = NULL)
+```
+
+add some title
+
+```{r}
+age <- age + ggtitle(NULL)
+sex <- sex + ggtitle(NULL)
+dm <- dm + ggtitle(NULL)
+ckd <- ckd + ggtitle(NULL)
+dur <- dur + ggtitle(NULL)
+tx <- tx + ggtitle(NULL)
+```
+
+arrange in one plot
+
+```{r}
+grid.arrange(age, sex, dm, ckd, dur, tx, ncol=3)
+```
+
+### Interpretation
+
+We fitted a logistic mixed effect model (estimated using ML and Nelder-Mead optimizer) to predict post-MI mortality with age, sex, underlying diabetes mellitus, chronic kidney disease, type of treatment, and duration of admission. The model included duration of admission, type of treatment, and admitted hospital as random effect. The model's total explanatory power is substantial (conditional R2 =0.67) and the part related to the fixed effects alone (marginal R2) is of 0.56.
+
+***Fixed effect interpretation***
+
+For each year increase in age, the odds of post-MI mortality increase by 1.18 (95% CI: 1.15, 1.21, p-value \<0.001), when adjusted for sex, underlying diabetes mellitus, chronic kidney disease, duration of admission, treatment type, and random effect of hospital, treatment type and duration of admission.
+
+Being male is associated with a 3.25 (95% CI: 2.16, 4.91, p-value \<0.001) increase in the odds of post-MI mortality compared to being female), when adjusted for age, underlying diabetes mellitus, chronic kidney disease, duration of admission, treatment type, and random effect of hospital, treatment type and duration of admission.
+
+Having diabetes mellitus is associated with a 2.99 (95% CI: 2.03, 4.39, p-value \<0.001) increase in the odds of post-MI mortality compared to not having diabetes mellitus, when adjusted for age, sex, chronic kidney disease, duration of admission, treatment type, and random effect of hospital, treatment type and duration of admission.
+
+Having chronic kidney disease is associated with a 3.38 (95% CI: 2.33, 4.91, p-value \<0.001) increase in the odds of post-MI mortality compared to not having chronic kidney disease, when adjusted for age, sex, underlying diabetes mellitus, duration of admission, treatment type, and random effect of hospital, treatment type and duration of admission.
+
+Receiving non-invasive treatment for myocardial infarction is associated with a 4.28 (95% CI: 0.40, 46.37, p-value = 0.023) increase in the odds of post-MI mortality compared to receiving invasive treatment, when adjusted for age, sex, underlying diabetes mellitus, chronic kidney disease, duration of admission, and random effect of hospital, treatment type and duration of admission.
+
+For each day increase in duration of admission, the odds of post-MI mortality increase by 1.29 (95% CI: 1.17. 1.43, p-value \<0.001), when adjusted for age, sex, underlying diabetes mellitus, chronic kidney disease, treatment type, and random effect of hospital, treatment type and duration of admission.
+
+***Random effect interpretation***
+
+There was substantial variation in baseline post-MI mortality across hospitals (variance = 4.60, SD = 2.15), even after adjusting for patient-level factors.
+
+The effect of admission duration on mortality varied slightly between hospitals (variance = 0.013, SD = 0.12), while the effect of treatment type (invasive vs. non-invasive) showed larger differences across hospitals (variance = 5.89, SD = 2.43).
+
+There was a moderate negative correlation between hospital baseline mortality and the effect of admission duration (-0.44), and a strong negative correlation with the effect of treatment (-1.00), suggesting that hospitals with higher baseline mortality showed smaller effects of duration and greater variation in treatment outcomes.
+
+Hospitals with cardiac specialists (4-7) generally show higher intercept estimates, indicating a higher baseline effect, given that these hospitals often manage more severe cases. The effect of non-invasive treatment varies significantly among hospitals that may hinted at different standard of protocol.  Hospitals lacking cardiac specialists and opting for non-invasive treatments show higher mortality rates with longer admission durations among post-MI patients.
+
+References
+
+-   <https://stats.oarc.ucla.edu/r/dae/mixed-effects-logistic-regression/>
+
+-   <https://sscc.wisc.edu/sscc/pubs/MM/MM_DiagInfer.html>
+
+-   <https://bookdown.org/animestina/phd_july_19/now-for-advanced-logistic-mixed-effects.html>
+
+-   Silveira LTYD, Ferreira JC, Patino CM. Mixed-effects model: a useful statistical tool for longitudinal and cluster studies. J Bras Pneumol. 2023 May 15;49(2):e20230137. doi: 10.36416/1806-3756/e20230137.
+
+-   Twisk, J.W., 2019. **Applied mixed model analysis: a practical guide**. Cambridge University Press
